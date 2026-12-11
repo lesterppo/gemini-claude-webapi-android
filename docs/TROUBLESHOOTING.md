@@ -132,3 +132,16 @@ short prompt, and capture the exact stage/HTTP error.
   shape (names/structure only, no cookie values) and check
   `parseStreamResponse` indices (Gemini) / `ClaudeWebApi.parseSse`
   event shapes (Claude).
+
+## 14. Claude: "timed out at stage: received N chars" (2026-12-11)
+First real AI-report attempt: SSE started (1,313 chars received) but
+the stream then stalled; the 110 s AbortController did **not**
+interrupt `reader.read()` in WebView, and the Java-side 150 s latch
+timeout discarded the partial body. **Fix:** bridge partial SSE
+incrementally (`onPartial`) and salvage it on timeout; JS idle race
+(75 s with no chunk → cancel reader, return partial); break on
+`message_stop`/`[DONE]`; completion abort 240 s / Java latch 270 s
+for long reports; empty-text errors now include an SSE event-type
+summary (`ClaudeWebApi.summarizeSse`, counts only — no text/cookies)
+so the next failure names what actually arrived (e.g. only
+`message_start`/`ping` vs `text_delta`s).
