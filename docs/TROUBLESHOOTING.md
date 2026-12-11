@@ -171,3 +171,17 @@ navigation. **Fix:** settle 2.5 s, wait in-page for
 absolute API URLs, and `fetchRetry` with backoff (org ×4,
 create-conversation ×3, stage updates per retry). Completion fetch
 is not blindly retried (would double-generate).
+
+## 17. Claude: SecurityError reading document.cookie (2026-12-11)
+`SecurityError: Failed to read the 'cookie' property from
+'Document': Access is denied for this document. (stage: starting)`
+— the transport JS ran in an opaque-origin error document (the
+WebView URL still says claude.ai, so URL checks pass). Fetches from
+an opaque origin also fail CORS-style as `TypeError: Failed to
+fetch`, which explains entry 16. **Fix:** guard `document.cookie`
+in try/catch (device-id falls back to a random UUID), assert
+`location.hostname` is claude.ai after the settle wait and throw a
+named error otherwise, and retry the whole generation once with a
+fresh WebView on SecurityError / not-on-claude.ai / org-stage
+failures. Attempt ladder: with-chart → text-only → text-only fresh
+WebView.
