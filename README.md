@@ -1,19 +1,26 @@
 # gemini-webapi-android
 
-Use **Google Gemini from an Android app with no API key** — via the
-Gemini WebAPI (the same cookie-authenticated protocol the
-gemini.google.com web app uses), with in-app Google sign-in and
-automatic cookie extraction.
+Use **Google Gemini and Anthropic Claude from an Android app with no
+API key** — via each provider's WebAPI (the same cookie-authenticated
+protocol the gemini.google.com / claude.ai web apps use), with in-app
+sign-in and automatic session-cookie extraction.
 
-Proven live on a real device (2026-12-05): text chat, structured
-JSON reports, and image (chart PNG) vision analysis all work.
+- **Gemini:** proven live on a real device (2026-12-05): text chat,
+  structured JSON reports, and image (chart PNG) vision analysis all
+  work.
+- **Claude:** Google sign-in and `sessionKey` extraction proven live
+  on a real device (2026-12-06); authenticated generation is
+  implemented and unit-tested but **not yet device-verified** — see
+  [docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md) for the honest status,
+  protocol, and region limits.
 
-> Unofficial. This talks to an undocumented Google web endpoint with
-> the user's own signed-in session. It can break when Google changes
-> the protocol, and heavy automated use can get an account flagged.
-> For production/commercial use, prefer the official Gemini API.
-> Never ship anyone's cookies in your app — each user signs in with
-> their own account, on their own device.
+> Unofficial. This talks to undocumented Google/Anthropic web
+> endpoints with the user's own signed-in session. It can break when
+> either provider changes the protocol, and heavy automated use can
+> get an account flagged. For production/commercial use, prefer the
+> official Gemini / Anthropic APIs. Never ship anyone's cookies in
+> your app — each user signs in with their own account, on their own
+> device.
 
 ## The one insight that matters
 
@@ -36,6 +43,12 @@ Desktop tools get around this with browser-impersonating HTTP stacks
 > `fetch()` StreamGenerate with `credentials: 'include'`. Google
 > sees a real browser session — because it is one.
 
+The same rule holds for Claude: `sessionKey` alone gets HTTP 403
+(it needs the Cloudflare/device cookies from the same jar), and even
+the full jar gets 403 from a raw HTTP stack. Generate inside the
+signed-in claude.ai WebView instead — details in
+[docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md).
+
 Two WebView gotchas that will hang you forever if missed:
 
 1. **Attach the WebView to the activity window** (2×2 px, alpha 0).
@@ -48,7 +61,7 @@ Two WebView gotchas that will hang you forever if missed:
    data already arrived. Add stage callbacks + a hard cap (~110 s)
    so failures report *where* they stalled.
 
-## Architecture
+## Architecture (Gemini)
 
 ```
 ┌──────────────────────────── Android app ────────────────────────────┐
@@ -75,7 +88,40 @@ Two WebView gotchas that will hang you forever if missed:
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-## Sign-in that Google doesn't block
+## Claude WebAPI (extraction tool + transport)
+
+The Claude counterpart, in `com.example.claudewebapi`:
+
+- **`ClaudeLoginDialog`** — full-screen WebView → `claude.ai/login`.
+  Chrome Android UA by default (engine-aligned; Google blocks
+  embedded WebViews harder on the Claude OAuth path than on Gemini),
+  UA cycle + email-code fallback, shared login hardening
+  (`WebViewLoginHardening`: UA-aligned JS fingerprint,
+  `accounts.google.com` GET proxy without `X-Requested-With`).
+  Extracts **`sessionKey` + full cookie header** — never `sessionKey`
+  alone — with a polling watcher for post-OAuth SPA redirects and an
+  always-tappable Extract button showing page + cookie-**name**
+  diagnostics (never values). A pasted `sessionKey` can be injected
+  best-effort.
+- **`ClaudeWebTransport`** — generation inside the signed-in WebView
+  via JS `fetch(credentials:'include')`, attached 2×2 alpha-0,
+  streamed SSE + abort, stage diagnostics, transport UA kept
+  identical to the login UA (`cf_clearance` is fingerprint-bound).
+  Flow: `GET /api/organizations` → org UUID → discover model slug
+  (unless configured) → `POST` temporary conversation → optional PNG
+  upload (best-effort) → `POST` completion. `testConnection` does
+  the org check only, no generation.
+- **`ClaudeWebApi`** — pure payload builders + SSE parser (text
+  deltas, thinking deltas excluded), unit-tested in
+  `test/TestClaudeWebApi.java` with no login and no network.
+
+Honest limits: **no guest mode** (sign-in required, nothing logs in
+by itself, no bundled credentials); **region limits apply** (e.g.
+Hong Kong is not Anthropic-supported — this code does not circumvent
+that); **authenticated generation not yet device-verified** (login +
+extraction are). Full write-up: [docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md).
+
+## Sign-in that Google doesn't block (Gemini)
 
 Loading Google sign-in in a WebView with a Chrome/Android UA gets
 the *"This browser or app may not be secure"*
@@ -89,6 +135,10 @@ the *"This browser or app may not be secure"*
   `https://accounts.google.com/ServiceLogin?service=wise&continue=https://gemini.google.com/app`
 - Offer a UA-cycle button (Firefox → Desktop Chrome → Chrome
   Android) as a fallback if Google changes its mind.
+
+(For Claude's Google OAuth, Firefox was *not* enough — see
+docs/CLAUDE_WEBAPI.md for the Chrome-Android + hardening route, with
+email-code login as fallback.)
 
 After sign-in, read cookies from `CookieManager.getCookie(...)`
 across origins (`gemini.google.com`, `.google.com`,
@@ -106,7 +156,7 @@ across origins (`gemini.google.com`, `.google.com`,
   WebView session signs out, generation must ask the user to sign
   in again — detect the redirect to `accounts.google.com`.
 
-## Protocol summary (StreamGenerate)
+## Protocol summary (Gemini StreamGenerate)
 
 `POST /_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate?hl=<lang>&_reqid=<rand>&rt=c&bl=<cfb2h>&f.sid=<FdrFJe>`
 
@@ -143,7 +193,12 @@ with body `[000,"-0000000000000000000"]` mints a fresh
 rotating and then losing the new value (e.g. on a failed generate)
 poisons the stored session.
 
+Claude protocol summary: see
+[docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md#protocol-summary-claudeai-web-api).
+
 ## Files
+
+Gemini (`com.example.geminiwebapi`):
 
 - `src/main/java/com/example/geminiwebapi/GeminiLoginDialog.java` —
   sign-in dialog + cookie extraction. Programmatic UI, no resources.
@@ -151,9 +206,27 @@ poisons the stored session.
   WebView-fetch generation (primary path).
 - `src/main/java/com/example/geminiwebapi/GeminiWebApi.java` —
   protocol builder/parser + raw-HTTP fallback.
-- `examples/IntegrationExample.java` — minimal wiring.
-- `docs/TROUBLESHOOTING.md` — every failure we hit, in order, and
-  the fix. Read this before debugging.
+- `examples/IntegrationExample.java` — minimal Gemini wiring.
+
+Claude (`com.example.claudewebapi`):
+
+- `src/main/java/com/example/claudewebapi/ClaudeLoginDialog.java` —
+  claude.ai sign-in dialog + `sessionKey`/full-header extraction.
+- `src/main/java/com/example/claudewebapi/ClaudeWebTransport.java` —
+  WebView-fetch generation + org-check `testConnection`.
+- `src/main/java/com/example/claudewebapi/ClaudeWebApi.java` —
+  pure payload builders / SSE parser.
+- `src/main/java/com/example/claudewebapi/WebViewLoginHardening.java` —
+  shared UA-aligned fingerprint + Google-accounts GET proxy.
+- `examples/ClaudeIntegrationExample.java` — minimal Claude wiring.
+- `test/TestClaudeWebApi.java` — JVM protocol tests, no login/network.
+
+Docs:
+
+- `docs/CLAUDE_WEBAPI.md` — Claude status, sign-in, extraction,
+  protocol, privacy. Read before using the Claude classes.
+- `docs/TROUBLESHOOTING.md` — every failure we hit (Gemini + Claude),
+  in order, and the fix. Read this before debugging.
 - `AGENTS.md` — instructions for AI coding agents.
 
 No Gradle required: these compile with plain `javac` against
@@ -164,11 +237,16 @@ inner-class NPE). Permissions: `INTERNET` (+
 
 ## Privacy rules for forks/agents
 
-- No real cookies, tokens, account emails, or screenshots with
-  unmasked cookie fields — ever — in code, docs, issues, or commits.
+- No real cookies, session keys, tokens, account emails, org UUIDs,
+  or screenshots with unmasked cookie fields — ever — in code, docs,
+  issues, or commits.
 - Cookie values must never be logged. Log names/stages/status only.
+- Cookies are credentials: app-private storage (`allowBackup=false`),
+  masked UI, no analytics, no transmission anywhere except the
+  provider the user signed in to (Google / Anthropic).
 - Each end user signs in with their own account on their own device.
 
 ## License
 
-MIT. Not affiliated with Google. "Gemini" is a trademark of Google.
+MIT. Not affiliated with Google or Anthropic. "Gemini" is a trademark
+of Google; "Claude" is a trademark of Anthropic.
