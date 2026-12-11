@@ -103,7 +103,7 @@ public final class ClaudeWebTransport {
             }
             started = true;
             // Let the app shell settle before fetching.
-            view.postDelayed(() -> web.evaluateJavascript(js, null), 1200);
+            view.postDelayed(() -> web.evaluateJavascript(js, null), 2500);
         }
     }
 
@@ -272,9 +272,26 @@ public final class ClaudeWebTransport {
                 + "  const headers = {'Content-Type': 'application/json',"
                 + "    'anthropic-client-platform': 'web_claude_ai',"
                 + "    'anthropic-device-id': deviceId};"
+                + "  const sleep = ms => new Promise(res => setTimeout(res, ms));"
+                + "  const fetchRetry = async (url, opts, tries) => {"
+                + "    let lastErr = null;"
+                + "    for (let i = 0; i < tries; i++) {"
+                + "      try { return await fetch(url, opts); }"
+                + "      catch (e) { lastErr = e;"
+                + "        AndroidBridge.onStage('fetch retry ' + (i + 1)"
+                + "          + ' after ' + String(e));"
+                + "        await sleep(1500 * (i + 1) * (i + 1)); }"
+                + "    }"
+                + "    throw lastErr;"
+                + "  };"
+                + "  for (let i = 0; i < 20; i++) {"
+                + "    if (location.hostname.indexOf('claude.ai') >= 0"
+                + "        && document.readyState !== 'loading') break;"
+                + "    await sleep(500);"
+                + "  }"
                 + "  AndroidBridge.onStage('resolving organization');"
-                + "  const orgRes = await fetch('/api/organizations',"
-                + "    {credentials: 'include', headers: headers});"
+                + "  const orgRes = await fetchRetry('https://claude.ai/api/organizations',"
+                + "    {credentials: 'include', headers: headers}, 4);"
                 + "  const orgText = await orgRes.text();"
                 + "  if (!orgRes.ok) { AndroidBridge.onResult(orgRes.status, orgText); return; }"
                 + "  const orgs = JSON.parse(orgText);"
@@ -292,10 +309,10 @@ public final class ClaudeWebTransport {
                 + "    if (!model) model = '" + ClaudeWebApi.DEFAULT_MODEL + "';"
                 + "  }"
                 + "  AndroidBridge.onStage('creating temporary conversation (' + model + ')');"
-                + "  const createRes = await fetch('/api/organizations/' + org"
+                + "  const createRes = await fetchRetry('https://claude.ai/api/organizations/' + org"
                 + "    + '/chat_conversations', {method: 'POST', credentials: 'include',"
                 + "    headers: headers, body: JSON.stringify({uuid: convUuid,"
-                + "      name: 'WebAPI Chat', is_temporary: true, model: model})});"
+                + "      name: 'WebAPI Chat', is_temporary: true, model: model})}, 3);"
                 + "  if (!createRes.ok) {"
                 + "    AndroidBridge.onResult(createRes.status, await createRes.text()); return; }"
                 + "  let files = [];"
