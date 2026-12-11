@@ -145,3 +145,16 @@ for long reports; empty-text errors now include an SSE event-type
 summary (`ClaudeWebApi.summarizeSse`, counts only — no text/cookies)
 so the next failure names what actually arrived (e.g. only
 `message_start`/`ping` vs `text_delta`s).
+
+## 15. Claude: report "TypeError: Failed to fetch", chat works (2026-12-11)
+Same session, same transport: follow-up chat (small prompt, no chart)
+generated fine, while the AI report (large evidence prompt + chart
+PNG upload + `files:[file_uuid]`) failed with a bare
+`TypeError: Failed to fetch`. The chart-upload/`files[]` shape is
+best-effort from captures and unverified — treat it as the prime
+suspect, ahead of prompt size. **Fix:** `generate()` retries once
+text-only (no PNG) when the with-chart attempt fails, and JS errors
+now carry the stage (`... (stage: sending completion)`) plus prompt
+length on double failure, so the next report distinguishes upload,
+completion, and prompt-size causes. Authenticated Claude generation
+itself is now proven live via the chat path.
