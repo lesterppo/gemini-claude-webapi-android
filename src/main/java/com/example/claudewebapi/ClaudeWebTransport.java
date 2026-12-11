@@ -159,7 +159,8 @@ public final class ClaudeWebTransport {
             throw new Exception("Claude web request timed out at stage: "
                     + bridge.stage);
         }
-        if (!bridge.error.isEmpty()) throw new Exception(bridge.error);
+        if (!bridge.error.isEmpty()) throw new Exception(bridge.error
+                + " (stage: " + bridge.stage + ")");
         return bridge;
     }
 
@@ -174,6 +175,30 @@ public final class ClaudeWebTransport {
      */
     public static String generate(Context context, String prompt, String pngBase64,
                                   String model) throws Exception {
+        try {
+            return generateOnce(context, prompt, pngBase64, model);
+        } catch (Exception first) {
+            // Chart upload / files[] shape is best-effort and unverified;
+            // live 2026-12-11: follow-up chat (no chart) worked while
+            // AI report (chart PNG) failed "TypeError: Failed to fetch".
+            // Retry once text-only so the report still lands.
+            if (pngBase64 == null || pngBase64.isEmpty()
+                    || first.getMessage() != null
+                    && first.getMessage().contains("No signed-in")) {
+                throw first;
+            }
+            try {
+                return generateOnce(context, prompt, null, model);
+            } catch (Exception second) {
+                throw new Exception(second.getMessage()
+                        + " | with-chart attempt: " + first.getMessage()
+                        + " | prompt " + prompt.length() + " chars");
+            }
+        }
+    }
+
+    private static String generateOnce(Context context, String prompt, String pngBase64,
+                                       String model) throws Exception {
         if (ClaudeLoginDialog.currentSessionKey() == null) {
             throw new Exception("No signed-in Claude session — Claude has no guest "
                     + "mode. Tap Sign in & extract first (note: Claude is not "
