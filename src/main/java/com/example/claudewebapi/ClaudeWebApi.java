@@ -172,4 +172,50 @@ public final class ClaudeWebApi {
         }
         return "";
     }
+
+    /**
+     * Event-type counts of an SSE body, for diagnostics only.
+     * Contains no message text, cookies or identifiers — safe to show
+     * in an error message, e.g. "message_start×1, ping×3".
+     */
+    public static String summarizeSse(String body) {
+        if (body == null || body.isEmpty()) return "empty";
+        java.util.LinkedHashMap<String, Integer> counts =
+                new java.util.LinkedHashMap<>();
+        for (String line : body.split("\n")) {
+            String trimmed = line.trim();
+            String type = null;
+            if (trimmed.startsWith("event:")) {
+                type = trimmed.substring(6).trim();
+            } else if (trimmed.startsWith("data:")) {
+                String data = trimmed.substring(5).trim();
+                if ("[DONE]".equals(data)) {
+                    type = "[DONE]";
+                } else if (data.startsWith("{")) {
+                    try {
+                        JSONObject event = new JSONObject(data);
+                        type = event.optString("type", "");
+                        JSONObject delta = event.optJSONObject("delta");
+                        if (delta != null && !delta.optString("type", "").isEmpty()) {
+                            type += "/" + delta.optString("type", "");
+                        }
+                        if (type.isEmpty()) type = "json";
+                    } catch (Exception ignored) {
+                        type = "unparsed";
+                    }
+                }
+            }
+            if (type != null && !type.isEmpty()) {
+                Integer n = counts.get(type);
+                counts.put(type, n == null ? 1 : n + 1);
+            }
+        }
+        if (counts.isEmpty()) return "no SSE events";
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, Integer> e : counts.entrySet()) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(e.getKey()).append('\u00d7').append(e.getValue());
+        }
+        return sb.toString();
+    }
 }
