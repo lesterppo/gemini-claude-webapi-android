@@ -175,26 +175,34 @@ public final class ClaudeWebTransport {
      */
     public static String generate(Context context, String prompt, String pngBase64,
                                   String model) throws Exception {
-        try {
-            return generateOnce(context, prompt, pngBase64, model);
-        } catch (Exception first) {
-            // Chart upload / files[] shape is best-effort and unverified;
-            // live 2026-12-11: follow-up chat (no chart) worked while
-            // AI report (chart PNG) failed "TypeError: Failed to fetch".
-            // Retry once text-only so the report still lands.
-            if (pngBase64 == null || pngBase64.isEmpty()
-                    || first.getMessage() != null
-                    && first.getMessage().contains("No signed-in")) {
-                throw first;
-            }
+        // Attempt ladder, each with a fresh transport WebView:
+        // 1) with chart (if any)  2) text-only (chart shape unverified)
+        // 3) text-only again if the page landed on an opaque-origin
+        //    error document (SecurityError / org fetch Failed to fetch,
+        //    live 2026-12-11) — a fresh WebView usually lands cleanly,
+        //    as follow-up chat proves.
+        Exception last = null;
+        boolean[] withChart = pngBase64 != null && !pngBase64.isEmpty()
+                ? new boolean[]{true, false, false}
+                : new boolean[]{false, false};
+        for (int i = 0; i < withChart.length; i++) {
             try {
-                return generateOnce(context, prompt, null, model);
-            } catch (Exception second) {
-                throw new Exception(second.getMessage()
-                        + " | with-chart attempt: " + first.getMessage()
-                        + " | prompt " + prompt.length() + " chars");
+                return generateOnce(context, prompt,
+                        withChart[i] ? pngBase64 : null, model);
+            } catch (Exception e) {
+                last = e;
+                String m = e.getMessage() == null ? "" : e.getMessage();
+                if (m.contains("No signed-in")) throw e;
+                boolean pageRace = m.contains("SecurityError")
+                        || m.contains("not on claude.ai")
+                        || m.contains("resolving organization");
+                if (i == 0 && withChart.length == 3) continue; // text-only next
+                if (!pageRace) break;
+                try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
             }
         }
+        throw new Exception(last.getMessage()
+                + " | prompt " + prompt.length() + " chars");
     }
 
     private static String generateOnce(Context context, String prompt, String pngBase64,
@@ -267,7 +275,7 @@ public final class ClaudeWebTransport {
                 + "  const pngB64 = " + pngLiteral + ";"
                 + "  let model = " + modelLiteral + ";"
                 + "  const convUuid = " + JSONObject.quote(convUuid) + ";"
-                + "  const deviceId = (document.cookie.match(/anthropic-device-id=([^;]+)/) || [])[1]"
+                + "  const deviceId = (() => { try { return (document.cookie.match(/anthropic-device-id=([^;]+)/) || [])[1]; } catch (e) { return null; } })()"
                 + "    || (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'webapichat');"
                 + "  const headers = {'Content-Type': 'application/json',"
                 + "    'anthropic-client-platform': 'web_claude_ai',"
@@ -289,6 +297,9 @@ public final class ClaudeWebTransport {
                 + "        && document.readyState !== 'loading') break;"
                 + "    await sleep(500);"
                 + "  }"
+                + "  if (location.hostname.indexOf('claude.ai') < 0) {"
+                + "    throw new Error('transport page not on claude.ai: '"
+                + "      + (location.hostname || 'opaque origin')); }"
                 + "  AndroidBridge.onStage('resolving organization');"
                 + "  const orgRes = await fetchRetry('https://claude.ai/api/organizations',"
                 + "    {credentials: 'include', headers: headers}, 4);"
