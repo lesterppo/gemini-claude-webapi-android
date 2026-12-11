@@ -86,6 +86,15 @@ public class TestClaudeWebApi {
                         + "{\"type\":\"rate_limit_error\",\"message\":\"rate limited\"}}\n\n")));
         check("error none", ClaudeWebApi.parseError(sse).isEmpty());
 
+        String summary = ClaudeWebApi.summarizeSse(sse);
+        check("sse summary counts types, no text",
+                summary.contains("content_block_delta/text_delta")
+                        && !summary.contains("Hello")
+                        && !summary.contains("secret"));
+        check("sse summary empty", "empty".equals(ClaudeWebApi.summarizeSse("")));
+        check("sse summary ping", ClaudeWebApi.summarizeSse(
+                "event: ping\ndata: {\"type\":\"ping\"}\n\n").contains("ping"));
+
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
