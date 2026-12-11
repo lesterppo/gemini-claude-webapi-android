@@ -1,4 +1,4 @@
-# gemini-webapi-android
+# gemini-claude-webapi-android
 
 Use **Google Gemini and Anthropic Claude from an Android app with no
 API key** — via each provider's WebAPI (the same cookie-authenticated
