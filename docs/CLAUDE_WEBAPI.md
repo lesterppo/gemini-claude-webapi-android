@@ -59,9 +59,15 @@ Same WebView gotchas as Gemini:
 1. **Attach the transport WebView to the activity window** (2×2 px,
    alpha 0). An unattached WebView throttles JS timers/network and the
    fetch never completes.
-2. **Stream + abort.** Read the completion SSE with
-   `r.body.getReader()`, abort on timeout, keep stage callbacks so a
-   hang reports where it died.
+2. **Stream + abort + salvage partial.** Read the completion SSE
+   with `r.body.getReader()`, keep stage callbacks, bridge the
+   partial body incrementally (`onPartial`) and return it on
+   timeout — AbortController does not reliably interrupt
+   `reader.read()` in WebView (hit live 2026-12-11: stalled at
+   1,313 chars, partial discarded). Add a JS idle race (75 s with
+   no chunk → cancel reader, use partial), break on
+   `message_stop`, and size timeouts for long generations
+   (240 s abort / 270 s latch).
 3. **Keep the transport UA identical to the login UA** (Chrome Android
    by default). `cf_clearance` is bound to the browser fingerprint
    that earned it; changing UA between login and generation can
