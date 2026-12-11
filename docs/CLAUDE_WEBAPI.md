@@ -22,7 +22,11 @@ client.**
 - **Cookie extraction: proven live** — `sessionKey` + full cookie
   header extracted from the WebView jar, including the polling watcher
   fix for post-OAuth SPA redirects (see Troubleshooting).
-- **Authenticated generation: NOT yet device-verified.** The protocol
+- **Authenticated generation: proven live on a real device
+  (2026-12-11)** via follow-up chat (small prompt, no chart). The
+  large report prompt + chart PNG path still fails
+  (`TypeError: Failed to fetch`) — see Troubleshooting 14–15;
+  `generate()` now retries text-only. Earlier status was: The protocol
   shapes come from 2026 captures of the claude.ai web app (minimal
   completion body live-validated by a third party 2026-07-13;
   create-conversation-before-completion is required). The payload
