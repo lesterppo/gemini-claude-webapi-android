@@ -1,7 +1,8 @@
-# Troubleshooting — failure chronology (all hit live, 2026-12-05)
+# Troubleshooting — failure chronology (all hit live, 2026-12-05/06)
 
-In the order encountered while building a working app. Each entry:
-symptom → cause → fix.
+In the order encountered while building working apps. Each entry:
+symptom → cause → fix. Entries 1–8 are Gemini; 9–13 are Claude.
+See also docs/CLAUDE_WEBAPI.md.
 
 ## 1. Login dialog shows no account/password fields
 WebView sized by weight only inside an `AlertDialog` collapses to
@@ -71,6 +72,52 @@ request (the WebView transport doesn't need to).
 build-tools 34 d8 on anonymous/non-static inner classes.
 **Fix:** lambdas + static nested classes only.
 
+## 9. Claude: "Continue with Google" hard-blocked in WebView
+Google blocked the embedded WebView (`disallowed_useragent`) under
+both Firefox and Desktop Chrome UAs — stricter than Gemini
+ServiceLogin, which tolerates Firefox. **Cause:** Google detects
+embedded WebViews via the `X-Requested-With: <package>` header, the
+`"; wv"` UA marker, and JS fingerprint mismatches (Firefox UA on a
+Chromium engine, "Android WebView" brand in `userAgentData`).
+**Fix (`WebViewLoginHardening`):** Chrome Android UA default
+(engine-aligned), UA-aligned JS fingerprint, and
+`accounts.google.com` GETs re-issued natively without
+`X-Requested-With` (cookie jar both ways; POSTs direct — no body in
+`shouldInterceptRequest`). Keep email-code login as fallback, with
+an Email login button resetting to `claude.ai/login`, and detect the
+block page by text if a redirect slips through. Proven live
+2026-12-06: Google login works with hardening.
+
+## 10. Claude: signed in, but extraction never fires
+Post-OAuth SPA navigation can sit on `/login` with `sessionKey`
+already set; `onPageFinished` auto-extract never triggers.
+**Fix:** 1.5 s polling watcher — extract as soon as `sessionKey`
+exists off the login page, or after ~4.5 s even on `/login`.
+Extract button always tappable, with diagnostics showing page path
++ cookie **names** only (never values).
+
+## 11. Claude: Extract button invisible / zero width
+Single-row dialog footer: the weighted Extract button was squeezed
+to zero width by the long UA label. **Fix:** two-row footer in the
+login dialogs.
+
+## 12. Claude: API calls with extracted sessionKey → HTTP 403
+`sessionKey` alone lacks `cf_clearance` / `__cf_bm` /
+`anthropic-device-id`; and even the full jar from a raw HTTP stack
+gets 403 from Cloudflare TLS fingerprinting. **Fix:** save the full
+cookie header, and generate inside the signed-in WebView via JS
+`fetch(credentials:'include')` (`ClaudeWebTransport`), transport UA
+identical to login UA (`cf_clearance` is fingerprint-bound).
+
+## 13. Claude: "sign in first" / region refusal
+Claude has no guest mode — without a signed-in session the transport
+throws a clear sign-in error by design. Separately, Claude is not
+officially supported in every region (e.g. Hong Kong); sign-in or
+generation from an unsupported region may be refused by Anthropic.
+This code does not circumvent that. Authenticated generation is not
+yet device-verified: sign in → `testConnection` (org check) → one
+short prompt, and capture the exact stage/HTTP error.
+
 ## Diagnostic checklist for new failures
 
 - Error mentions stage? Page-load stage = session signed out or
@@ -78,6 +125,10 @@ build-tools 34 d8 on anonymous/non-static inner classes.
 - Redirect to accounts.google.com in transport = WebView session
   expired → prompt re-login; don't retry-loop.
 - HTTP 400 with code 138 from raw HTTP = expected; use transport.
+- Claude HTTP 403 = raw-HTTP/`sessionKey`-only path, UA mismatch
+  with login, or region refusal; use the WebView transport and check
+  supported regions.
 - Empty candidate text with HTTP 200 = parser drift; capture frame
   shape (names/structure only, no cookie values) and check
-  `parseStreamResponse` indices.
+  `parseStreamResponse` indices (Gemini) / `ClaudeWebApi.parseSse`
+  event shapes (Claude).
