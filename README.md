@@ -9,10 +9,12 @@ sign-in and automatic session-cookie extraction.
   structured JSON reports, and image (chart PNG) vision analysis all
   work.
 - **Claude:** Google sign-in and `sessionKey` extraction proven live
-  on a real device (2026-12-06); authenticated generation is
-  implemented and unit-tested but **not yet device-verified** — see
-  [docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md) for the honest status,
-  protocol, and region limits.
+  on a real device (2026-12-06); authenticated generation **proven
+  live (2026-12-11)** via follow-up chat. The large-prompt + chart
+  PNG report path still fails (`TypeError: Failed to fetch`) and
+  now retries text-only — see
+  [docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md) and
+  docs/TROUBLESHOOTING.md entries 14–15.
 
 > Unofficial. This talks to undocumented Google/Anthropic web
 > endpoints with the user's own signed-in session. It can break when
@@ -118,8 +120,9 @@ The Claude counterpart, in `com.example.claudewebapi`:
 Honest limits: **no guest mode** (sign-in required, nothing logs in
 by itself, no bundled credentials); **region limits apply** (e.g.
 Hong Kong is not Anthropic-supported — this code does not circumvent
-that); **authenticated generation not yet device-verified** (login +
-extraction are). Full write-up: [docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md).
+that); **chart-image upload shape unverified** (generation retries
+text-only when the with-chart attempt fails). Full write-up:
+[docs/CLAUDE_WEBAPI.md](docs/CLAUDE_WEBAPI.md).
 
 ## Sign-in that Google doesn't block (Gemini)
 
