@@ -47,6 +47,9 @@ public final class ClaudeWebTransport {
         volatile String body = "";
         volatile String error = "";
         volatile String stage = "starting";
+        volatile int partialStatus;
+        volatile String partialBody = "";
+        volatile boolean timedOut;
 
         @JavascriptInterface
         public void onStage(String stage) {
@@ -58,6 +61,15 @@ public final class ClaudeWebTransport {
             this.status = status;
             this.body = body != null ? body : "";
             latch.countDown();
+        }
+
+        /** Incremental SSE body, so a timeout can salvage partial text. */
+        @JavascriptInterface
+        public void onPartial(int status, String body) {
+            this.partialStatus = status;
+            if (body != null && body.length() > partialBody.length()) {
+                this.partialBody = body;
+            }
         }
 
         @JavascriptInterface
@@ -134,8 +146,19 @@ public final class ClaudeWebTransport {
                 holder[0].destroy();
             }
         });
-        if (!done) throw new Exception("Claude web request timed out at stage: "
-                + bridge.stage);
+        if (!done) {
+            // Salvage whatever SSE arrived instead of discarding it:
+            // AbortController does not reliably interrupt reader.read()
+            // in WebView, so the JS side may never call onResult.
+            if (!bridge.partialBody.isEmpty()) {
+                bridge.timedOut = true;
+                bridge.status = bridge.partialStatus;
+                bridge.body = bridge.partialBody;
+                return bridge;
+            }
+            throw new Exception("Claude web request timed out at stage: "
+                    + bridge.stage);
+        }
         if (!bridge.error.isEmpty()) throw new Exception(bridge.error);
         return bridge;
     }
@@ -159,7 +182,7 @@ public final class ClaudeWebTransport {
         String convUuid = UUID.randomUUID().toString();
         String timezone = TimeZone.getDefault().getID();
         String js = buildGenerateJs(prompt, pngBase64, model, convUuid, timezone);
-        Bridge bridge = runInWebView(context, js, 150);
+        Bridge bridge = runInWebView(context, js, 270);
         if (bridge.status < 200 || bridge.status >= 300) {
             String err = ClaudeWebApi.parseError(bridge.body);
             throw new Exception("Claude web generate failed (HTTP " + bridge.status
@@ -170,7 +193,10 @@ public final class ClaudeWebTransport {
         if (text.trim().isEmpty()) {
             String err = ClaudeWebApi.parseError(bridge.body);
             throw new Exception("Claude web returned no text"
-                    + (err.isEmpty() ? " · " + snippet(bridge.body) : " · " + err));
+                    + (bridge.timedOut ? " (timed out at stage: " + bridge.stage + ")" : "")
+                    + " · SSE " + bridge.body.length() + " chars ["
+                    + ClaudeWebApi.summarizeSse(bridge.body) + "]"
+                    + (err.isEmpty() ? "" : " · " + err));
         }
         return text;
     }
@@ -284,7 +310,7 @@ public final class ClaudeWebTransport {
                 + "      assistant_message_uuid: uuid()}};"
                 + "  AndroidBridge.onStage('sending completion');"
                 + "  const ctrl = new AbortController();"
-                + "  const timer = setTimeout(() => ctrl.abort(), 110000);"
+                + "  const timer = setTimeout(() => ctrl.abort(), 240000);"
                 + "  const r = await fetch('/api/organizations/' + org"
                 + "    + '/chat_conversations/' + convUuid + '/completion',"
                 + "    {method: 'POST', credentials: 'include', signal: ctrl.signal,"
@@ -295,12 +321,30 @@ public final class ClaudeWebTransport {
                 + "  try {"
                 + "    const reader = r.body.getReader();"
                 + "    const decoder = new TextDecoder();"
+                + "    let lastSent = 0;"
                 + "    while (true) {"
-                + "      const chunk = await reader.read();"
+                + "      const chunk = await Promise.race([reader.read(),"
+                + "        new Promise(res => setTimeout(() => res({idle:true}), 75000))]);"
+                + "      if (chunk.idle) {"
+                + "        AndroidBridge.onStage('stream idle 75s at ' + text.length"
+                + "          + ' chars — using partial');"
+                + "        try { reader.cancel(); } catch (e) {}"
+                + "        break;"
+                + "      }"
                 + "      if (chunk.done) break;"
                 + "      text += decoder.decode(chunk.value, {stream: true});"
                 + "      AndroidBridge.onStage('received ' + text.length + ' chars');"
+                + "      if (text.length - lastSent >= 2000) {"
+                + "        lastSent = text.length;"
+                + "        AndroidBridge.onPartial(r.status, text);"
+                + "      }"
+                + "      if (text.indexOf('message_stop') >= 0"
+                + "          || text.indexOf('[DONE]') >= 0) {"
+                + "        try { reader.cancel(); } catch (e) {}"
+                + "        break;"
+                + "      }"
                 + "    }"
+                + "    AndroidBridge.onPartial(r.status, text);"
                 + "  } catch (readErr) {"
                 + "    if (!text) throw readErr;"
                 + "  } finally { clearTimeout(timer); }"
