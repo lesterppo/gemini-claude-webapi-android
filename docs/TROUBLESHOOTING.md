@@ -158,3 +158,16 @@ now carry the stage (`... (stage: sending completion)`) plus prompt
 length on double failure, so the next report distinguishes upload,
 completion, and prompt-size causes. Authenticated Claude generation
 itself is now proven live via the chat path.
+
+## 16. Claude: org fetch "Failed to fetch", chat still works (2026-12-11)
+Report retry (text-only, prompt only 10,778 chars) failed at the very
+first fetch: `TypeError: Failed to fetch (stage: resolving
+organization)` — exonerating chart upload and prompt size. Follow-up
+chat on the same session kept working. Likely race: JS starts
+1.2 s after `onPageFinished` while the claude.ai SPA is still
+navigating/redirecting, and the in-flight fetch is aborted by the
+navigation. **Fix:** settle 2.5 s, wait in-page for
+`location.hostname` to be claude.ai and `readyState !== 'loading'`,
+absolute API URLs, and `fetchRetry` with backoff (org ×4,
+create-conversation ×3, stage updates per retry). Completion fetch
+is not blindly retried (would double-generate).
